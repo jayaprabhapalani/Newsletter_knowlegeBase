@@ -1,0 +1,74 @@
+# Environments & Secrets
+.env
+.env.*
+!.env.example
+
+# Python & Virtual Environments
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+.venv/
+venv/
+ENV/
+env/
+
+# Testing & Linters
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.nox/
+.mypy_cache/
+.ruff_cache/
+
+# Celery & Local Task Queues
+celerybeat-schedule
+celerybeat-schedule.*
+celerybeat.pid
+
+# Docker, Databases & Local Volumes
+postgres_data/
+redis_data/
+memgraph_data/
+pgdata/
+*.db
+*.sqlite3
+
+# Hugging Face / Local Model Cache
+models/
+.cache/
+huggingface/
+*.bin
+*.safetensors
+*.onnx
+
+# # Evaluation Outputs & Local Logs
+# logs/
+# *.log
+# evals/outputs/
+# evals/results/
+
+# IDEs & OS Files
+# .vscode/
+# .idea/
+# *.swp
+# *.swo
+# .DS_Store
+# Thumbs.db
