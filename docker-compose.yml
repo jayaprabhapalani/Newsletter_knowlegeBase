@@ -1,0 +1,141 @@
+name: substack-brain
+
+services:
+  # ── Postgres + pgvector (articles, passages, embeddings) ──────────────────
+  postgres:
+    image: pgvector/pgvector:0.8.0-pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-brain}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-brain_pw}
+      POSTGRES_DB: ${POSTGRES_DB:-brain}
+    ports:
+      - "5433:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-brain} -d ${POSTGRES_DB:-brain}",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # ── Adminer (Postgres browser UI, localhost:8081) ─────────────────────────
+  adminer:
+    image: adminer:4.8.1
+    restart: unless-stopped
+    environment:
+      ADMINER_DEFAULT_SERVER: postgres
+    ports:
+      - "8081:8080"
+    depends_on:
+      - postgres
+
+  # ── Redis (Celery broker + result backend) ────────────────────────────────
+  redis:
+    image: redis:7.2-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # ── Flower (Celery monitoring UI, localhost:5555) ─────────────────────────
+  flower:
+    image: mher/flower:2.0
+    restart: unless-stopped
+    environment:
+      CELERY_BROKER_URL: redis://redis:6379/0
+    ports:
+      - "5555:5555"
+    depends_on:
+      - redis
+
+  # ── Embedding service (HuggingFace sentence-transformers) ─────────────────
+  # Runs all-MiniLM-L6-v2 locally — no paid API, 384-dim vectors, ~90MB RAM
+  embedder:
+    build:
+      context: ./embedder
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8001:8001"
+    volumes:
+      - hf_cache:/root/.cache/huggingface
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8001/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    # Uncomment if you have a GPU:
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]
+
+  # ── FastAPI app (the HTTP entry point) ────────────────────────────────────
+  api:
+    build:
+      context: ./app
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-brain}:${POSTGRES_PASSWORD:-brain_pw}@postgres:5432/${POSTGRES_DB:-brain}
+      REDIS_URL: redis://redis:6379/0
+      EMBEDDER_URL: http://embedder:8001
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./app:/app # hot-reload in dev; remove for prod
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      embedder:
+        condition: service_healthy
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+
+  # ── Celery worker (runs the 7-step ingest pipeline) ───────────────────────
+  worker:
+    build:
+      context: ./app
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-brain}:${POSTGRES_PASSWORD:-brain_pw}@postgres:5432/${POSTGRES_DB:-brain}
+      REDIS_URL: redis://redis:6379/0
+      EMBEDDER_URL: http://embedder:8001
+    volumes:
+      - ./app:/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      embedder:
+        condition: service_healthy
+    command: >
+      celery -A tasks worker
+        --loglevel=info
+        --concurrency=4
+        --queues=ingest,default
+        -n worker@%h
+
+volumes:
+  pg_data:
+  redis_data:
+  hf_cache:
